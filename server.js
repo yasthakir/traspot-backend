@@ -49,8 +49,17 @@ const messageSchema = new mongoose.Schema({
   message: { type: String, required: true, maxlength: 4000 },
 }, { timestamps: true });
 
+const reviewSchema = new mongoose.Schema({
+  name: { type: String, required: true, maxlength: 120 },
+  location: { type: String, maxlength: 120, default: '' },
+  rating: { type: Number, required: true, min: 1, max: 5 },
+  text: { type: String, required: true, maxlength: 2000 },
+  display: { type: Boolean, default: false },
+}, { timestamps: true });
+
 const QuoteRequest = mongoose.model('QuoteRequest', quoteSchema);
 const ContactMessage = mongoose.model('ContactMessage', messageSchema);
+const ReviewRequest = mongoose.model('ReviewRequest', reviewSchema);
 
 class InputError extends Error {}
 
@@ -275,6 +284,51 @@ app.post('/api/messages', publicFormLimiter, asyncRoute(async (req, res) => {
   }
 }));
 
+app.get('/api/reviews/public', asyncRoute(async (req, res) => {
+  const items = await ReviewRequest.find({ display: true }).sort({ createdAt: -1 }).lean();
+  return res.json({ items });
+}));
+
+app.post('/api/reviews', publicFormLimiter, asyncRoute(async (req, res) => {
+  try {
+    const name = readText(req.body, 'name', { required: true, max: 120 });
+    const location = readText(req.body, 'location', { max: 120 });
+    const rating = Number(req.body.rating);
+    if (!Number.isFinite(rating) || rating < 1 || rating > 5) {
+      return res.status(400).json({ error: 'Please select a valid rating.' });
+    }
+    const text = readText(req.body, 'text', { required: true, max: 2000 });
+
+    const record = await ReviewRequest.create({
+      name,
+      location,
+      rating,
+      text,
+      display: false,
+    });
+
+    return res.status(201).json({ ok: true, id: record.id });
+  } catch (error) {
+    if (error instanceof InputError) {
+      return res.status(400).json({ error: error.message });
+    }
+    throw error;
+  }
+}));
+
+app.get('/api/admin/reviews', requireAdmin, asyncRoute(async (req, res) => {
+  const items = await ReviewRequest.find().sort({ createdAt: -1 }).lean();
+  return res.json({ items });
+}));
+
+app.post('/api/admin/reviews/:id/toggle', requireAdmin, asyncRoute(async (req, res) => {
+  const review = await ReviewRequest.findById(req.params.id);
+  if (!review) return res.status(404).json({ error: 'Review not found.' });
+  review.display = !review.display;
+  await review.save();
+  return res.json({ ok: true, id: review.id, display: review.display });
+}));
+
 app.post('/api/admin/login', loginLimiter, asyncRoute(async (req, res) => {
   const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
   const password = typeof req.body?.password === 'string' ? req.body.password : '';
@@ -318,13 +372,14 @@ app.get('/api/admin/session', requireAdmin, (req, res) => {
 });
 
 app.get('/api/admin/summary', requireAdmin, asyncRoute(async (req, res) => {
-  const [quotes, messages, latestQuotes, latestMessages] = await Promise.all([
+  const [quotes, messages, reviews, latestQuotes, latestMessages] = await Promise.all([
     QuoteRequest.countDocuments(),
     ContactMessage.countDocuments(),
+    ReviewRequest.countDocuments(),
     QuoteRequest.find().sort({ createdAt: -1 }).limit(5).select('full_name email createdAt').lean(),
     ContactMessage.find().sort({ createdAt: -1 }).limit(5).select('fullName email createdAt').lean(),
   ]);
-  return res.json({ quotes, messages, latestQuotes, latestMessages });
+  return res.json({ quotes, messages, reviews, latestQuotes, latestMessages });
 }));
 
 app.get('/api/admin/quotes', requireAdmin, asyncRoute(async (req, res) => {
