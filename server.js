@@ -52,7 +52,14 @@ const messageSchema = new mongoose.Schema({
 const reviewSchema = new mongoose.Schema({
   name: { type: String, required: true, maxlength: 120 },
   location: { type: String, maxlength: 120, default: '' },
-  rating: { type: Number, required: true, min: 1, max: 5 },
+  rating: {
+    type: Number,
+    required: true,
+    min: 1,
+    max: 5,
+    validate: { validator: rating => Number.isInteger(rating * 2) },
+  },
+  highlight: { type: String, maxlength: 100, default: '' },
   text: { type: String, required: true, maxlength: 2000 },
   display: { type: Boolean, default: false },
 }, { timestamps: true });
@@ -100,6 +107,18 @@ function readText(data, key, { required = false, max = 500 } = {}) {
 
 function validEmail(value) {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
+}
+
+function readReview(data) {
+  const name = readText(data, 'name', { required: true, max: 120 });
+  const location = readText(data, 'location', { max: 120 });
+  const highlight = readText(data, 'highlight', { max: 100 });
+  const text = readText(data, 'text', { required: true, max: 2000 });
+  const rating = Number(data?.rating);
+  if (!Number.isFinite(rating) || rating < 1 || rating > 5 || !Number.isInteger(rating * 2)) {
+    throw new InputError('Please select a rating from 1 to 5 stars, in half-star increments.');
+  }
+  return { name, location, rating, highlight, text };
 }
 
 function createSmtpTransporter() {
@@ -285,29 +304,36 @@ app.post('/api/messages', publicFormLimiter, asyncRoute(async (req, res) => {
 }));
 
 app.get('/api/reviews/public', asyncRoute(async (req, res) => {
-  const items = await ReviewRequest.find({ display: true }).sort({ createdAt: -1 }).lean();
+  const items = await ReviewRequest.find({ display: true })
+    .sort({ createdAt: -1 })
+    .select('name location rating highlight text createdAt')
+    .lean();
   return res.json({ items });
 }));
 
 app.post('/api/reviews', publicFormLimiter, asyncRoute(async (req, res) => {
   try {
-    const name = readText(req.body, 'name', { required: true, max: 120 });
-    const location = readText(req.body, 'location', { max: 120 });
-    const rating = Number(req.body.rating);
-    if (!Number.isFinite(rating) || rating < 1 || rating > 5) {
-      return res.status(400).json({ error: 'Please select a valid rating.' });
-    }
-    const text = readText(req.body, 'text', { required: true, max: 2000 });
-
     const record = await ReviewRequest.create({
-      name,
-      location,
-      rating,
-      text,
+      ...readReview(req.body),
       display: false,
     });
 
     return res.status(201).json({ ok: true, id: record.id });
+  } catch (error) {
+    if (error instanceof InputError) {
+      return res.status(400).json({ error: error.message });
+    }
+    throw error;
+  }
+}));
+
+app.post('/api/admin/reviews', requireAdmin, asyncRoute(async (req, res) => {
+  try {
+    const record = await ReviewRequest.create({
+      ...readReview(req.body),
+      display: false,
+    });
+    return res.status(201).json({ ok: true, item: record });
   } catch (error) {
     if (error instanceof InputError) {
       return res.status(400).json({ error: error.message });
@@ -322,14 +348,25 @@ app.get('/api/admin/reviews', requireAdmin, asyncRoute(async (req, res) => {
 }));
 
 app.post('/api/admin/reviews/:id/toggle', requireAdmin, asyncRoute(async (req, res) => {
-  const review = await ReviewRequest.findById(req.params.id);
+  if (typeof req.body?.display !== 'boolean') {
+    return res.status(400).json({ error: 'Choose whether this review should be displayed.' });
+  }
+  if (!mongoose.isValidObjectId(req.params.id)) {
+    return res.status(400).json({ error: 'Invalid review ID.' });
+  }
+  const review = await ReviewRequest.findByIdAndUpdate(
+    req.params.id,
+    { $set: { display: req.body.display } },
+    { new: true, runValidators: true },
+  );
   if (!review) return res.status(404).json({ error: 'Review not found.' });
-  review.display = !review.display;
-  await review.save();
   return res.json({ ok: true, id: review.id, display: review.display });
 }));
 
 app.delete('/api/admin/reviews/:id', requireAdmin, asyncRoute(async (req, res) => {
+  if (!mongoose.isValidObjectId(req.params.id)) {
+    return res.status(400).json({ error: 'Invalid review ID.' });
+  }
   const deleted = await ReviewRequest.findByIdAndDelete(req.params.id);
   if (!deleted) return res.status(404).json({ error: 'Review not found.' });
   return res.json({ ok: true, id: deleted.id });
@@ -398,6 +435,9 @@ app.get('/api/admin/quotes', requireAdmin, asyncRoute(async (req, res) => {
 }));
 
 app.delete('/api/admin/quotes/:id', requireAdmin, asyncRoute(async (req, res) => {
+  if (!mongoose.isValidObjectId(req.params.id)) {
+    return res.status(400).json({ error: 'Invalid quote request ID.' });
+  }
   const deleted = await QuoteRequest.findByIdAndDelete(req.params.id);
   if (!deleted) return res.status(404).json({ error: 'Quote request not found.' });
   return res.json({ ok: true, id: deleted.id });
@@ -413,6 +453,9 @@ app.get('/api/admin/messages', requireAdmin, asyncRoute(async (req, res) => {
 }));
 
 app.delete('/api/admin/messages/:id', requireAdmin, asyncRoute(async (req, res) => {
+  if (!mongoose.isValidObjectId(req.params.id)) {
+    return res.status(400).json({ error: 'Invalid message ID.' });
+  }
   const deleted = await ContactMessage.findByIdAndDelete(req.params.id);
   if (!deleted) return res.status(404).json({ error: 'Message not found.' });
   return res.json({ ok: true, id: deleted.id });
