@@ -329,6 +329,12 @@ app.post('/api/admin/reviews/:id/toggle', requireAdmin, asyncRoute(async (req, r
   return res.json({ ok: true, id: review.id, display: review.display });
 }));
 
+app.delete('/api/admin/reviews/:id', requireAdmin, asyncRoute(async (req, res) => {
+  const deleted = await ReviewRequest.findByIdAndDelete(req.params.id);
+  if (!deleted) return res.status(404).json({ error: 'Review not found.' });
+  return res.json({ ok: true, id: deleted.id });
+}));
+
 app.post('/api/admin/login', loginLimiter, asyncRoute(async (req, res) => {
   const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
   const password = typeof req.body?.password === 'string' ? req.body.password : '';
@@ -391,6 +397,12 @@ app.get('/api/admin/quotes', requireAdmin, asyncRoute(async (req, res) => {
   return res.json({ items, total, page, pages: Math.max(1, Math.ceil(total / limit)) });
 }));
 
+app.delete('/api/admin/quotes/:id', requireAdmin, asyncRoute(async (req, res) => {
+  const deleted = await QuoteRequest.findByIdAndDelete(req.params.id);
+  if (!deleted) return res.status(404).json({ error: 'Quote request not found.' });
+  return res.json({ ok: true, id: deleted.id });
+}));
+
 app.get('/api/admin/messages', requireAdmin, asyncRoute(async (req, res) => {
   const { page, limit } = parsePage(req.query);
   const [items, total] = await Promise.all([
@@ -398,6 +410,12 @@ app.get('/api/admin/messages', requireAdmin, asyncRoute(async (req, res) => {
     ContactMessage.countDocuments(),
   ]);
   return res.json({ items, total, page, pages: Math.max(1, Math.ceil(total / limit)) });
+}));
+
+app.delete('/api/admin/messages/:id', requireAdmin, asyncRoute(async (req, res) => {
+  const deleted = await ContactMessage.findByIdAndDelete(req.params.id);
+  if (!deleted) return res.status(404).json({ error: 'Message not found.' });
+  return res.json({ ok: true, id: deleted.id });
 }));
 
 app.get('/api/admin/notifications', requireAdmin, asyncRoute(async (req, res) => {
